@@ -1,7 +1,7 @@
 // Checagem de Veículos – funciona offline. Altere VERSAO a cada publicação.
-const VERSAO = "cv-2026-11-30c";
+const VERSAO = "cv-2026-11-30d";
 const ARQUIVOS = ["./", "index.html", "demo.html", "manifest.webmanifest", "icon-192.png", "icon-512.png",
-  "visao.js", "classes.json", "models/veiculo.onnx", "models/rodas-placa.onnx.parte1", "models/rodas-placa.onnx.parte2", "models/rodas-placa.onnx.parte3", "models/rodas-placa.onnx.parte4", "models/placa-ocr.onnx.parte1", "models/placa-ocr.onnx.parte2", "ort/ort-wasm-simd-threaded.wasm.parte1", "ort/ort-wasm-simd-threaded.wasm.parte2", "ort/ort-wasm-simd-threaded.wasm.parte3", "ort/ort-wasm-simd-threaded.wasm.parte4", "ort/ort.wasm.min.js", "ort/ort-wasm-simd-threaded.mjs"];
+  "visao.js", "classes.json", "veiculo.onnx", "rodas-placa.onnx.parte1", "rodas-placa.onnx.parte2", "rodas-placa.onnx.parte3", "rodas-placa.onnx.parte4", "placa-ocr.onnx.parte1", "placa-ocr.onnx.parte2", "ort-wasm-simd-threaded.wasm.parte1", "ort-wasm-simd-threaded.wasm.parte2", "ort-wasm-simd-threaded.wasm.parte3", "ort-wasm-simd-threaded.wasm.parte4", "ort.wasm.min.js", "ort-wasm-simd-threaded.mjs"];
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(VERSAO).then(c => c.addAll(ARQUIVOS)).then(() => self.skipWaiting()));
 });
