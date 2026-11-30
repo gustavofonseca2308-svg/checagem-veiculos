@@ -1,5 +1,5 @@
 // Checagem de Veículos – funciona offline. Altere VERSAO a cada publicação.
-const VERSAO = "cv-2026-11-30f";
+const VERSAO = "cv-2026-11-30g";
 const ARQUIVOS = ["./", "index.html", "demo.html", "manifest.webmanifest", "icon-192.png", "icon-512.png",
   "visao.js", "classes.json", "veiculo.onnx", "rodas-placa.onnx.parte1", "rodas-placa.onnx.parte2", "rodas-placa.onnx.parte3", "rodas-placa.onnx.parte4", "placa-ocr.onnx.parte1", "placa-ocr.onnx.parte2", "ort-wasm-simd-threaded.wasm.parte1", "ort-wasm-simd-threaded.wasm.parte2", "ort-wasm-simd-threaded.wasm.parte3", "ort-wasm-simd-threaded.wasm.parte4", "ort.wasm.min.js", "ort-wasm-simd-threaded.mjs"];
 self.addEventListener("install", e => {
@@ -16,7 +16,7 @@ self.addEventListener("fetch", e => {
     e.respondWith(caches.open(VERSAO).then(async c => {
       const chave = new URL(req.url).pathname.endsWith("demo.html") ? "demo.html" : "index.html";
       try {
-        const r = await Promise.race([fetch(req, { cache: "no-cache" }), new Promise((_, x) => setTimeout(() => x(), 4000))]);
+        const r = await Promise.race([fetch(req.url, { cache: "no-cache" }), new Promise((_, x) => setTimeout(() => x(), 4000))]);
         if (r && r.ok) { c.put(chave, r.clone()); return r; }
       } catch (_) {}
       return (await c.match(chave)) || fetch(req);
