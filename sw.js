@@ -1,5 +1,5 @@
 // Checagem de Veículos – funciona offline. Altere VERSAO a cada publicação.
-const VERSAO = "cv-2026-11-30g";
+const VERSAO = "cv-2026-11-30h";
 const ARQUIVOS = ["./", "index.html", "demo.html", "manifest.webmanifest", "icon-192.png", "icon-512.png",
   "visao.js", "classes.json", "veiculo.onnx", "rodas-placa.onnx.parte1", "rodas-placa.onnx.parte2", "rodas-placa.onnx.parte3", "rodas-placa.onnx.parte4", "placa-ocr.onnx.parte1", "placa-ocr.onnx.parte2", "ort-wasm-simd-threaded.wasm.parte1", "ort-wasm-simd-threaded.wasm.parte2", "ort-wasm-simd-threaded.wasm.parte3", "ort-wasm-simd-threaded.wasm.parte4", "ort.wasm.min.js", "ort-wasm-simd-threaded.mjs"];
 self.addEventListener("install", e => {
