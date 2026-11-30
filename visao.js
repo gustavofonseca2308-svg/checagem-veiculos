@@ -10,7 +10,7 @@
   const ALF = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_";
   let ortP = null, sess = {}, CLASSES = null;
   // arquivos grandes publicados em partes (limite de envio); o app junta ao carregar
-  const PARTES = {"models/rodas-placa.onnx": 4, "models/placa-ocr.onnx": 2, "ort/ort-wasm-simd-threaded.wasm": 4};
+  const PARTES = {"rodas-placa.onnx": 4, "placa-ocr.onnx": 2, "ort-wasm-simd-threaded.wasm": 4};
   async function arquivo(caminho) {
     const n = PARTES[caminho];
     if (!n) { const r = await fetch(caminho); if (!r.ok) throw new Error("Arquivo ausente: " + caminho); return new Uint8Array(await r.arrayBuffer()); }
@@ -24,15 +24,15 @@
     return new Promise((ok, erro) => { const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = erro; document.head.appendChild(s); });
   }
   async function ortPronto() {
-    if (!ortP) ortP = carregaScript("ort/ort.wasm.min.js").then(async () => {
-      ort.env.wasm.numThreads = 1; ort.env.wasm.wasmPaths = new URL("ort/", location.href).href;
-      ort.env.wasm.wasmBinary = await arquivo("ort/ort-wasm-simd-threaded.wasm"); return ort;
+    if (!ortP) ortP = carregaScript("ort.wasm.min.js").then(async () => {
+      ort.env.wasm.numThreads = 1; ort.env.wasm.wasmPaths = new URL("./", location.href).href;
+      ort.env.wasm.wasmBinary = await arquivo("ort-wasm-simd-threaded.wasm"); return ort;
     });
     return ortP;
   }
   async function sessao(nome) {
     await ortPronto();
-    if (!sess[nome]) sess[nome] = arquivo("models/" + nome).then(b => ort.InferenceSession.create(b, { executionProviders: ["wasm"], graphOptimizationLevel: "all" }));
+    if (!sess[nome]) sess[nome] = arquivo(nome).then(b => ort.InferenceSession.create(b, { executionProviders: ["wasm"], graphOptimizationLevel: "all" }));
     return sess[nome];
   }
   V.classes = async function () {
