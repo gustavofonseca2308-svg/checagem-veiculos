@@ -124,10 +124,15 @@
       const x = Math.max(0, b.x1 - mx), y = Math.max(0, b.y1 - my), w = Math.min(W - x, b.x2 - b.x1 + 2 * mx), h = Math.min(H - y, b.y2 - b.y1 + 2 * my);
       const r = await ocr(canvas, x, y, w, h); r.caixa = { x, y, w, h }; tentativas.push(r);
     }
-    if (!tentativas.some(t => t.conf > 0.6)) { // placa ocupando boa parte da foto: tenta recortes centrais
-      for (const f of [0.95, 0.8, 0.65, 0.5]) for (const asp of [3.1, 2.4]) {
+    const ok = t => /^[A-Z]{3}\d[A-Z0-9]\d{2}$/.test(corrigeBR(t.texto)) && t.conf > 0.8;
+    if (!tentativas.some(ok)) { // detector não achou a placa: varre a foto com recortes no formato de placa
+      for (const f of [0.9, 0.7, 0.55, 0.42]) for (const asp of [3.1, 2.5]) {
         const w = Math.min(W * f, H * 0.95 * asp), h = w / asp;
-        const r = await ocr(canvas, (W - w) / 2, (H - h) / 2, w, h); r.caixa = { x: (W - w) / 2, y: (H - h) / 2, w, h }; tentativas.push(r);
+        const sx = Math.max(1, Math.round((W - w) / (w * 0.35))), sy = Math.max(1, Math.round((H - h) / (h * 0.6)));
+        for (let i = 0; i <= sx; i++) for (let j = 0; j <= sy; j++) {
+          const x = (W - w) * i / sx, y = (H - h) * j / sy, r = await ocr(canvas, x, y, w, h); r.caixa = { x, y, w, h }; tentativas.push(r);
+        }
+        if (tentativas.some(t => ok(t) && t.conf > 0.97)) break;
       }
     }
     tentativas.forEach(t => { t.placa = corrigeBR(t.texto); t.valida = /^[A-Z]{3}\d[A-Z0-9]\d{2}$/.test(t.placa); });
@@ -140,41 +145,75 @@
     const W = canvas.width, H = canvas.height;
     const vs = await yolo("veiculo.onnx", canvas, 0, 0, W, H, 80, [2, 3, 5, 7], 0.25);
     if (!vs.length) return { tipo: null, rodas: [], eixos: 0, grupos: [] };
-    // veículo principal: maior área (o que o agente enquadrou)
-    vs.sort((a, b) => (b.x2 - b.x1) * (b.y2 - b.y1) - (a.x2 - a.x1) * (a.y2 - a.y1));
-    const v = vs[0], tipo = COCO[v.cl];
+    const area = v => (v.x2 - v.x1) * (v.y2 - v.y1), cx = b => (b.x1 + b.x2) / 2;
+    vs.sort((a, b) => area(b) - area(a));
+    const v = vs[0]; let tipo = COCO[v.cl];
     const r = { tipo, conf: v.sc, caixa: v, rodas: [], eixos: 0, grupos: [] };
-    if (tipo !== "CAMINHAO" && tipo !== "ONIBUS") return r;
-    // faixa inferior do veículo, onde estão as rodas
-    const vx = Math.max(0, v.x1 - (v.x2 - v.x1) * 0.03), vw = Math.min(W - vx, (v.x2 - v.x1) * 1.06);
-    const vh = v.y2 - v.y1, sy = Math.max(0, v.y1 + vh * 0.35), sh = Math.min(H - sy, vh * 0.75);
-    const blocos = Math.max(1, Math.ceil(vw / sh / 4.5)), passo = vw / blocos, larg = Math.min(vw, passo * 1.25);
-    let rodas = [];
-    for (let i = 0; i < blocos; i++) {
-      const bx = Math.min(vx + i * passo, vx + vw - larg);
-      rodas = rodas.concat(await yolo("rodas-placa.onnx", canvas, bx, sy, larg, sh, 601, [OI.wheel, OI.tire], 0.18));
+    // segunda opinião (Open Images): carro × caminhão × van, e rodas na imagem inteira
+    const oi = await yolo("rodas-placa.onnx", canvas, 0, 0, W, H, 601, [OI.wheel, OI.tire, 90, 558, 564, 73], 0.12);
+    if (tipo === "CAMINHAO") {
+      const viz = oi.filter(o => [90, 558, 564].includes(o.cl) && iou(o, v) > 0.5);
+      const sc = c => Math.max(0, ...viz.filter(o => o.cl === c).map(o => o.sc));
+      if (sc(90) > sc(558) && sc(90) > 0.3) { r.tipo = "CAMINHONETE"; return r; } // picape/caminhonete
+    }
+    if (r.tipo !== "CAMINHAO" && r.tipo !== "ONIBUS") return r;
+    // veículo principal: junta caixas vizinhas da mesma composição (reboques)
+    const tr = vs.filter(x => x.cl === 5 || x.cl === 7);
+    let m = { x1: v.x1, y1: v.y1, x2: v.x2, y2: v.y2 }; const outros = [];
+    // extensão do veículo confirmada pelo segundo modelo (caminhão/ônibus do Open Images sobre a mesma caixa)
+    for (const o of oi.filter(o => (o.cl === 558 || o.cl === 73) && o.sc > 0.25)) {
+      const ix = Math.min(o.x2, m.x2) - Math.max(o.x1, m.x1), iy = Math.min(o.y2, m.y2) - Math.max(o.y1, m.y1);
+      if (ix > 0 && iy > 0 && ix * iy > 0.5 * Math.min(area(o), area(m))) m = { x1: Math.min(m.x1, o.x1), y1: Math.min(m.y1, o.y1), x2: Math.max(m.x2, o.x2), y2: Math.max(m.y2, o.y2) };
+    }
+    for (const o of tr.slice(1)) {
+      const ov = Math.min(o.x2, m.x2) - Math.max(o.x1, m.x1);
+      if (o.x1 < m.x2 + 0.03 * W && o.x2 > m.x1 - 0.03 * W && Math.abs(o.y2 - m.y2) < 0.32 * (m.y2 - m.y1) && ov < 0.15 * Math.min(o.x2 - o.x1, m.x2 - m.x1))
+        m = { x1: Math.min(m.x1, o.x1), y1: Math.min(m.y1, o.y1), x2: Math.max(m.x2, o.x2), y2: Math.max(m.y2, o.y2) };
+      else outros.push(o);
+    }
+    // rodas: imagem inteira + recortes ampliados na faixa das rodas (pega rodas pequenas/distantes)
+    let rodas = oi.filter(o => o.cl === OI.wheel || o.cl === OI.tire);
+    const y0 = v.y1 + (v.y2 - v.y1) * 0.35, y1 = Math.min(H, v.y2 + (v.y2 - v.y1) * 0.08), bh = y1 - y0;
+    const x0 = Math.max(0, m.x1 - 0.05 * W), x1 = Math.min(W, m.x2 + 0.05 * W);
+    const tw = Math.min(x1 - x0, Math.max(bh * 1.8, W * 0.22)), n = Math.max(1, Math.ceil((x1 - x0 - tw) / (tw * 0.65)) + 1);
+    for (let i = 0; i < n; i++) {
+      const bx = x0 + (x1 - x0 - tw) * (n > 1 ? i / (n - 1) : 0);
+      rodas = rodas.concat(await yolo("rodas-placa.onnx", canvas, bx, y0, tw, bh, 601, [OI.wheel, OI.tire], 0.12));
     }
     rodas = nms(rodas, 0.3);
-    if (rodas.length) {
-      const hs = rodas.map(b => b.y2 - b.y1).sort((a, b) => a - b), med = hs[Math.floor(hs.length / 2)];
-      rodas = rodas.filter(b => (b.y2 - b.y1) > med * 0.5 && (b.y2 - b.y1) < med * 1.8 && (b.y1 + b.y2) / 2 > v.y1 + vh * 0.45);
-      // uma roda por posição de eixo (lado visível)
-      rodas.sort((a, b) => (a.x1 + a.x2) - (b.x1 + b.x2));
-      const eix = [];
-      for (const b of rodas) {
-        const c = (b.x1 + b.x2) / 2, l = eix[eix.length - 1];
-        if (l && c - (l.x1 + l.x2) / 2 < (b.x2 - b.x1) * 0.55) { if (b.sc > l.sc) eix[eix.length - 1] = b; } else eix.push(b);
-      }
-      rodas = eix;
-      const diam = med;
-      const grupos = []; let g = 1;
-      for (let i = 1; i < rodas.length; i++) {
-        const gap = (rodas[i].x1 + rodas[i].x2) / 2 - (rodas[i - 1].x1 + rodas[i - 1].x2) / 2;
-        if (gap < diam * 1.75) g++; else { grupos.push(g); g = 1; }
-      }
-      grupos.push(g);
-      r.rodas = rodas; r.eixos = rodas.length; r.grupos = grupos;
+    const dentro = b => cx(b) > m.x1 - 0.03 * W && cx(b) < m.x2 + 0.03 * W;
+    let P = rodas.filter(b => dentro(b) && (b.y1 + b.y2) / 2 > m.y1 + (m.y2 - m.y1) * 0.3 &&
+      !outros.some(o => o.x1 < cx(b) && cx(b) < o.x2 && !(m.x1 < cx(b) && cx(b) < m.x2)))
+      .map(b => ({ x: cx(b), y: b.y2, h: b.y2 - b.y1, b }));
+    if (!P.length) return r;
+    // linha do chão (rodas do lado visível do mesmo veículo)
+    let melhor = null;
+    for (let i = 0; i < P.length; i++) for (let j = i; j < P.length; j++) {
+      let sl = 0, ic = P[i].y;
+      if (i !== j) { if (Math.abs(P[j].x - P[i].x) < 1) continue; sl = (P[j].y - P[i].y) / (P[j].x - P[i].x); ic = P[i].y - sl * P[i].x; }
+      if (Math.abs(sl) > 1.2) continue;
+      const inl = P.filter(p => Math.abs(p.y - (sl * p.x + ic)) < 0.35 * p.h), sc = inl.reduce((s, p) => s + p.b.sc, 0);
+      if (!melhor || sc > melhor.sc) melhor = { sc, inl };
     }
+    let inl = melhor ? melhor.inl : P;
+    // perspectiva: o tamanho da roda muda aos poucos ao longo do veículo; remove o que destoa
+    while (inl.length >= 3) {
+      const nn = inl.length, mx = inl.reduce((s, p) => s + p.x, 0) / nn, mh = inl.reduce((s, p) => s + p.h, 0) / nn;
+      let sxx = 0, sxy = 0; inl.forEach(p => { sxx += (p.x - mx) ** 2; sxy += (p.x - mx) * (p.h - mh); });
+      const bb = sxx ? sxy / sxx : 0, res = inl.map(p => Math.abs(Math.log(p.h / Math.max(1, mh + bb * (p.x - mx)))));
+      const k = res.indexOf(Math.max(...res)); if (res[k] > Math.log(1.6)) inl.splice(k, 1); else break;
+    }
+    inl.sort((a, b) => a.x - b.x);
+    const ded = [];
+    for (const p of inl) {
+      const l = ded[ded.length - 1];
+      if (l && Math.min(p.b.x2, l.b.x2) - Math.max(p.b.x1, l.b.x1) > 0.3 * Math.min(p.b.x2 - p.b.x1, l.b.x2 - l.b.x1)) { if (p.b.sc > l.b.sc) ded[ded.length - 1] = p; }
+      else ded.push(p);
+    }
+    const grupos = []; let g = 1;
+    for (let i = 1; i < ded.length; i++) { if (ded[i].x - ded[i - 1].x < 1.6 * (ded[i].h + ded[i - 1].h) / 2) g++; else { grupos.push(g); g = 1; } }
+    grupos.push(g);
+    r.rodas = ded.map(p => p.b); r.eixos = ded.length; r.grupos = grupos;
     return r;
   };
 
@@ -189,8 +228,8 @@
   V.candidatas = async function (tipo, eixos, grupos, n = 8) {
     const C = await V.classes(), fam = V.familiasDoTipo(tipo === "ONIBUS" ? "ONIBUS" : "CAMINHAO");
     const lista = C.filter(c => fam.test(c.c)).map(c => {
-      let s = Math.abs(c.e - eixos) * 3;
-      if (grupos && grupos.length) s += Math.min(dist(c.g, grupos), dist(c.g, [...grupos].reverse())) * 0.8;
+      let s = c.e > eixos ? (c.e - eixos) * 1.5 : (eixos - c.e) * 3;
+      if (grupos && grupos.length > 1) s += Math.min(dist(c.g, grupos), dist(c.g, [...grupos].reverse())) * 0.8;
       if (c.aet) s += 0.6; // composições comuns primeiro
       return { ...c, s };
     });
