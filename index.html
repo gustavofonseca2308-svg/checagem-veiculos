@@ -838,11 +838,11 @@ if(navigator.storage&&navigator.storage.persist){navigator.storage.persist().cat
 (function(){let ev=null;const b=document.getElementById("btnInstalar");if(!b)return;
  const inst=matchMedia("(display-mode: standalone)").matches||navigator.standalone;
  const ios=/iPhone|iPad|iPod/.test(navigator.userAgent);
- if(ios&&!inst)b.style.display="";
+ if(!inst)b.style.display="";
  window.addEventListener("beforeinstallprompt",e=>{e.preventDefault();ev=e;if(!inst)b.style.display=""});
  window.addEventListener("appinstalled",()=>{b.style.display="none";if(window.toast)toast("App instalado ✔")});
  b.onclick=async()=>{if(ev){ev.prompt();await ev.userChoice;ev=null;b.style.display="none";return}
-  const msg=ios?"No iPhone: toque em Compartilhar (quadrado com seta) e depois em <b>Adicionar à Tela de Início</b>.":"Abra o menu ⋮ do Chrome e toque em <b>Instalar app</b> ou <b>Adicionar à tela inicial</b>.";
+  const sam=/SamsungBrowser/.test(navigator.userAgent),wa=/; wv)|WhatsApp|FBAN|FBAV|Instagram/.test(navigator.userAgent);const msg=ios?"<b>iPhone:</b> abra este link no <b>Safari</b>, toque em <b>Compartilhar</b> (quadrado com seta para cima) e depois em <b>Adicionar à Tela de Início</b>.":wa?"Este link abriu <b>dentro de outro app</b> (ex.: WhatsApp). Toque nos <b>três pontinhos ⋮</b> e escolha <b>Abrir no Chrome</b>. Depois toque de novo em Instalar app.":sam?"<b>Samsung Internet:</b> toque no menu <b>≡</b> (embaixo) → <b>Adicionar página a</b> → <b>Tela inicial</b>.":"No <b>Chrome</b>: toque nos <b>três pontinhos ⋮</b> (canto de cima) e escolha <b>Instalar app</b> ou <b>Adicionar à tela inicial</b> → <b>Instalar</b>.";
   if(window.ask)ask(msg,"Entendi");};
 })();
 </script>
