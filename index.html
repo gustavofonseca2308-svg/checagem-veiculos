@@ -327,6 +327,12 @@ th{background:#f7f9fb;color:var(--cinza);font-size:12px;text-transform:uppercase
     <div id="impMsg"></div>
   </div>
   <div class="card">
+    <h2>☁ Envio automático (Google Drive)</h2>
+    <p class="muted" style="margin-top:0">Com internet, o app envia sozinho os registros e as fotos ao encerrar cada levantamento, ao registrar embarques e ao abrir. Sem sinal, fica tudo guardado e é enviado depois.</p>
+    <p id="syncStatus" style="font-size:16px"></p>
+    <button class="btn" id="btnSync">☁ Enviar agora</button>
+  </div>
+  <div class="card">
     <h2>Fotos e reconhecimento</h2>
     <p class="muted" id="iaStatus">Reconhecimento por foto: verificando…</p>
     <div class="row" style="align-items:end"><div><label>Manter fotos no tablet por (dias)</label><input type="number" id="cfgFotoDias" min="1" value="30"></div>
@@ -461,7 +467,7 @@ $("btnIniciar").onclick=()=>{if(!S.config.agente){toast("Selecione o agente");$(
 $("btnEncerrar").onclick=async()=>{const r=curRound();if(!r)return;
  const n=S.regs.filter(x=>x.roundId===r.id).length;
  if(!await ask(`Encerrar o levantamento com <b>${n}</b> veículo(s) registrado(s)?`,"■ Encerrar",true))return;
- r.fim=Date.now();S.atual=null;save();renderLev();toast("Levantamento encerrado");};
+ r.fim=Date.now();S.atual=null;save();renderLev();toast("Levantamento encerrado");setTimeout(sincronizar,800);};
 const curRound=()=>S.rounds.find(r=>r.id===S.atual);
 const nextPos=r=>{const regs=S.regs.filter(x=>x.roundId===r.id);return regs.length?Math.max(...regs.map(x=>x.pos))+1:r.posIni};
 
@@ -641,7 +647,7 @@ $("btnEmb").onclick=()=>{
  S.regs.push(...novos);save();
  $("embPlaca").value="";$("embMsg").innerHTML="";$("embPrev").innerHTML="";$("btnEmb").textContent="✔ Registrar embarque";
  if(/^\d+$/.test(viagem))$("embViagem").value=+viagem+1;
- renderEmb();toast(`Embarque ✔ — ${novos.length} veículo(s) às ${hhmm(t)}`);
+ renderEmb();toast(`Embarque ✔ — ${novos.length} veículo(s) às ${hhmm(t)}`);setTimeout(sincronizar,800);
 };
 function lotes(regs){const g={};regs.filter(x=>x.ev==="emb").forEach(x=>{const k=x.lote||x.id;(g[k]=g[k]||[]).push(x)});
  return Object.entries(g).map(([k,v])=>{const u=v.find(x=>x.ultimo)||v[v.length-1];const tp=v.filter(x=>x.filaDesde).map(x=>x.ts-x.filaDesde);
@@ -789,7 +795,7 @@ function buscar(){
 }
 
 // ---------- Config / backup ----------
-function renderCfg(){const c=S.config;$("cfgFotoDias").value=c.fotoDias||30;statusIA();renderAgTab();$("cfgTablet").value=c.tablet;$("cfgLocal").value=c.local;$("cfgInt").value=c.intervalo;$("cfgFilas").value=c.filas.join("\n");
+function renderCfg(){const c=S.config;statusSync();$("cfgFotoDias").value=c.fotoDias||30;statusIA();renderAgTab();$("cfgTablet").value=c.tablet;$("cfgLocal").value=c.local;$("cfgInt").value=c.intervalo;$("cfgFilas").value=c.filas.join("\n");
  const kb=Math.round((localStorage.getItem(KEY)||"").length/1024);
  $("cfgStats").textContent=`${S.rounds.length} levantamentos · ${S.regs.length} registros · ~${kb} KB usados neste aparelho. Exporte o backup ao fim de cada dia.`}
 $("btnCfg").onclick=()=>{const c=S.config;c.tablet=$("cfgTablet").value.trim()||c.tablet;c.local=$("cfgLocal").value.trim();c.intervalo=Math.max(.5,+$("cfgInt").value||4);
@@ -830,6 +836,39 @@ async function entregarZip(blob,nome,n){const f=new File([blob],nome,{type:"appl
   if(ok){try{await navigator.share({files:[f],title:"Fotos e classificações – Checagem de Veículos"});return}catch(e){}}}
  const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=nome;document.body.appendChild(a);a.click();setTimeout(()=>a.remove(),500);toast("Salvo em Downloads: "+nome)}
 $("btnFotosRel").onclick=()=>$("btnTreino").onclick();
+// ---------- Envio automático para o Google Drive ----------
+const SYNC={url:"https://script.google.com/macros/s/AKfycbwE9HkbD-Q7GESuqh7mC4uz9lYfGYl9ZxhpkXazqQHWurqrE0_e7TtUAgweHzK1zEkV/exec",chave:"cv-VYijvWs5IA9DU7XkbTD4NmFk"};
+let syncOcupado=false;
+function fotosDB(){return new Promise((ok,er)=>{const r=indexedDB.open("checagem-fotos",1);r.onupgradeneeded=()=>r.result.createObjectStore("fotos",{keyPath:"id"});r.onsuccess=()=>ok(r.result);r.onerror=()=>er(r.error)})}
+async function fotosPendentes(){const d=await fotosDB();return new Promise(ok=>{const L=[];d.transaction("fotos").objectStore("fotos").openCursor().onsuccess=e=>{const c=e.target.result;if(!c){ok(L);return}if(!c.value.env)L.push(c.value);c.continue()}})}
+async function marcarFoto(rec){const d=await fotosDB();return new Promise(ok=>{const t=d.transaction("fotos","readwrite");rec.env=1;t.objectStore("fotos").put(rec);t.oncomplete=ok})}
+function paraB64(blob){return new Promise(ok=>{const r=new FileReader();r.onload=()=>ok(String(r.result).split(",")[1]);r.readAsDataURL(blob)})}
+async function enviarSync(o){const r=await fetch(SYNC.url,{method:"POST",body:JSON.stringify({...o,chave:SYNC.chave,tablet:S.config.tablet}),headers:{"Content-Type":"text/plain;charset=utf-8"}});const j=await r.json();if(!j.ok)throw new Error(j.erro||"falha no envio");return j}
+async function sincronizar(manual){
+ if(KEY.includes("DEMO")||!SYNC.url||syncOcupado)return;
+ if(!navigator.onLine){if(manual===true)toast("Sem internet: o envio fica pendente");statusSync();return}
+ syncOcupado=true;statusSync("enviando…");
+ try{
+  const pend=S.regs.filter(r=>!r.env),rds=S.rounds.filter(r=>!r.env||(r.fim&&!r.envFim));
+  for(let i=0;i<pend.length||(i===0&&rds.length);i+=150){const lote=pend.slice(i,i+150),ids=new Set(lote.map(r=>r.roundId));
+   await enviarSync({acao:"dados",regs:lote,rounds:S.rounds.filter(r=>ids.has(r.id)||rds.includes(r))});lote.forEach(r=>r.env=1);save()}
+  rds.forEach(r=>{r.env=1;if(r.fim)r.envFim=1});save();
+  if(window.indexedDB){const fs=await fotosPendentes();let n=0;
+   for(const f of fs){const rid=f.id.replace(/_[pv]$/,""),k=f.id.slice(-1),reg=S.regs.find(r=>r.id===rid),pl=(reg&&reg.placa)||f.placa||"SEMPLACA";
+    statusSync(`enviando fotos… ${++n}/${fs.length}`);
+    await enviarSync({acao:"foto",id:f.id,nome:`${pl}_${k==="p"?"placa":"veiculo"}_${rid}.jpg`,placa:pl,ts:f.ts,data:await paraB64(f.blob)});await marcarFoto(f)}}
+  S.config.ultimoEnvio=Date.now();save();if(manual===true)toast("Tudo enviado ✔");
+ }catch(e){if(manual===true)toast("Falha no envio: "+(e.message||e))}
+ syncOcupado=false;statusSync();
+}
+async function statusSync(txt){const el=$("syncStatus");if(!el)return;
+ if(KEY.includes("DEMO")){el.textContent="Envio automático desligado na demonstração.";$("btnSync").style.display="none";return}
+ if(txt){el.innerHTML="☁ "+esc(txt);return}
+ let nf=0;try{nf=(await fotosPendentes()).length}catch(e){}const nr=S.regs.filter(r=>!r.env).length;
+ el.innerHTML=(nr||nf?`☁ <b>${nr}</b> registro(s) e <b>${nf}</b> foto(s) aguardando envio`:'<b style="color:var(--verde)">✔ Tudo enviado</b>')+(S.config.ultimoEnvio?` <span class="muted">· último envio ${dthm(S.config.ultimoEnvio)}</span>`:"")}
+$("btnSync").onclick=()=>sincronizar(true);
+window.addEventListener("online",()=>setTimeout(sincronizar,2000));
+setInterval(sincronizar,10*60*1000);setTimeout(sincronizar,5000);
 // ---------- Início ----------
 let CLS={};if(window.Visao&&location.protocol!=="file:")Visao.classes().then(C=>{C.forEach(c=>CLS[c.c]=c)}).catch(()=>{});
 fillFilas();renderLev();
