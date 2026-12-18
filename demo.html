@@ -360,8 +360,9 @@ const tipoNome=c=>(TIPOS.find(t=>t[0]===c)||[c,c||"—"])[1];
 
 // ---------- Estado ----------
 let S=load();
+if(S.config&&S.config.filas){const ren=x=>x==="Margem oposta"?"Margem Tupirama":x;S.config.filas=S.config.filas.map(ren);(S.rounds||[]).forEach(r=>r.fila=ren(r.fila));(S.regs||[]).forEach(r=>r.fila=ren(r.fila));try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
 function load(){try{const s=JSON.parse(localStorage.getItem(KEY));if(s&&s.regs)return s}catch(e){}
- return{agentes:[],config:{agente:"",matricula:"",tablet:"TAB-"+Math.random().toString(36).slice(2,5).toUpperCase(),local:"Pedro Afonso – TO",intervalo:4,filas:["Margem Pedro Afonso","Margem oposta"]},rounds:[],regs:[],atual:null}}
+ return{agentes:[],config:{agente:"",matricula:"",tablet:"TAB-"+Math.random().toString(36).slice(2,5).toUpperCase(),local:"Pedro Afonso – TO",intervalo:4,filas:["Margem Pedro Afonso","Margem Tupirama"]},rounds:[],regs:[],atual:null}}
 function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){toast("ERRO ao salvar! Exporte o backup.")}}
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 const $=id=>document.getElementById(id);
@@ -512,32 +513,36 @@ function resetForm(){$("placa").value="";$("obs").value="";$("placaMsg").innerHT
  document.querySelectorAll("#tipos .chip,#caracs .chip").forEach(x=>x.classList.remove("on"));fecharForm()}
 $("btnManual").onclick=()=>{abrirForm("Inclusão manual");$("placa").focus()};
 $("btnCancelarReg").onclick=()=>{resetForm();window.scrollTo({top:0,behavior:"smooth"})};
-function limparIA(){IA={};classeSel=null;eixosSel=null;gruposIA=null;fotoPlaca=fotoVeic=null;sugCls=null;
+function limparIA(){tokPlaca++;tokVeic++;document.querySelectorAll(".camBtn.busy").forEach(b=>b.classList.remove("busy"));IA={};classeSel=null;eixosSel=null;gruposIA=null;fotoPlaca=fotoVeic=null;sugCls=null;
  ["thPlaca","thVeic"].forEach(i=>$(i).removeAttribute("src"));$("iaMsg").innerHTML="";$("iaVeic").style.display="none";$("placa").classList.remove("ia");$("classeBox").style.display="none"}
 function visaoOk(){if(!window.Visao||location.protocol==="file:"){$("iaMsg").innerHTML='<div class="alerta am">O reconhecimento por foto funciona no app instalado (link publicado).</div>';return false}return true}
+var tokPlaca=0,tokVeic=0;
+function aguardaIA(txt,rot,fn){$("iaMsg").innerHTML=`<div class="alerta">⏳ ${txt} <button type="button" class="btn sec" id="iaPula" style="padding:6px 12px;margin-left:8px;font-size:14px">${rot}</button></div>`;$("iaPula").onclick=fn}
 $("camPlaca").onchange=async e=>{const f=e.target.files[0];e.target.value="";if(!f)return;abrirForm("Placa por foto — confira");if(!visaoOk())return;
- const bt=e.target.closest(".camBtn");bt.classList.add("busy");$("iaMsg").innerHTML='<div class="alerta">⏳ Lendo a placa…</div>';
- try{const cv=await Visao.abrirImagem(f);fotoPlaca=await Visao.jpeg(cv);$("thPlaca").src=URL.createObjectURL(fotoPlaca);
-  const r=await Visao.lerPlaca(cv);IA.placaLida=r.placa;IA.placaConf=+r.conf.toFixed(3);
+ const bt=e.target.closest(".camBtn");bt.classList.add("busy");const tok=++tokPlaca,parou=()=>tok!==tokPlaca;
+ aguardaIA("Lendo a placa…","Digitar a placa",()=>{tokPlaca++;bt.classList.remove("busy");$("iaMsg").innerHTML='<div class="alerta am">Leitura interrompida — digite a placa.</div>';$("placa").focus()});
+ try{const cv=await Visao.abrirImagem(f);fotoPlaca=await Visao.jpeg(cv,1600,0.8);$("thPlaca").src=URL.createObjectURL(fotoPlaca);
+  const r=await Visao.lerPlaca(cv,{orcamento:6000,cancelado:parou});if(parou())return;IA.placaLida=r.placa;IA.placaConf=+r.conf.toFixed(3);
   if(r.placa&&r.placa.length>=7){$("placa").value=r.placa;$("placa").classList.add("ia");$("placa").dispatchEvent(new Event("input"));
    $("iaMsg").innerHTML=`<div class="alerta ${r.valida&&r.conf>0.8?"vd":"am"}">📷 Placa lida pelo app: <b class="mono">${esc(r.placa)}</b> (confiança ${Math.round(r.conf*100)}%) — <b>confira antes de salvar</b>.</div>`;}
   else $("iaMsg").innerHTML='<div class="alerta am">Não consegui ler a placa com segurança. Tire outra foto mais de perto ou digite.</div>';
- }catch(x){$("iaMsg").innerHTML='<div class="alerta vm">Falha no reconhecimento: '+esc(x.message||x)+'</div>'}
- bt.classList.remove("busy")};
+ }catch(x){if(!parou())$("iaMsg").innerHTML='<div class="alerta vm">Falha no reconhecimento: '+esc(x.message||x)+'</div>'}
+ if(!parou())bt.classList.remove("busy")};
 $("camVeic").onchange=async e=>{const f=e.target.files[0];e.target.value="";if(!f)return;abrirForm("Veículo por foto — confira");if(!visaoOk())return;
- const bt=e.target.closest(".camBtn");bt.classList.add("busy");$("iaMsg").innerHTML='<div class="alerta">⏳ Analisando o veículo e contando os eixos…</div>';
- try{const cv=await Visao.abrirImagem(f);fotoVeic=await Visao.jpeg(cv);$("thVeic").src=URL.createObjectURL(fotoVeic);
-  const r=await Visao.analisarVeiculo(cv);IA.tipo=r.tipo;IA.eixos=r.eixos;IA.grupos=r.grupos.join("+");
+ const bt=e.target.closest(".camBtn");bt.classList.add("busy");const tok=++tokVeic,parou=()=>tok!==tokVeic;
+ aguardaIA("Analisando o veículo e contando os eixos…","Escolher manualmente",()=>{tokVeic++;bt.classList.remove("busy");$("iaMsg").innerHTML='<div class="alerta am">Análise interrompida — escolha o tipo e a classe abaixo.</div>';atualizaClasseBox(true)});
+ try{const cv=await Visao.abrirImagem(f);fotoVeic=await Visao.jpeg(cv,1600,0.8);$("thVeic").src=URL.createObjectURL(fotoVeic);
+  const r=await Visao.analisarVeiculo(cv);if(parou())return;IA.tipo=r.tipo;IA.eixos=r.eixos;IA.grupos=r.grupos.join("+");
   desenhaIA(cv,r);
   if(!r.tipo){$("iaMsg").innerHTML='<div class="alerta am">Não identifiquei o veículo. Fotografe de lado, com o veículo inteiro na foto, ou escolha o tipo abaixo.</div>';}
-  else if(r.tipo==="AUTO"||r.tipo==="MOTO"){selTipo(r.tipo);$("iaMsg").innerHTML=`<div class="alerta vd">🚗 Identificado: <b>${tipoNome(r.tipo)}</b> — confirme ou ajuste o tipo.</div>`}
+  else if(r.tipo==="AUTO"||r.tipo==="MOTO"||r.tipo==="CAMINHONETE"){selTipo(r.tipo);$("iaMsg").innerHTML=`<div class="alerta vd">🚗 Identificado: <b>${tipoNome(r.tipo)}</b> — confirme ou ajuste o tipo.</div>`}
   else{gruposIA=r.grupos.length?r.grupos:null;eixosSel=r.eixos||null;
    const cand=await Visao.candidatas(r.tipo,eixosSel||EIXOS_PADRAO[r.tipo==="ONIBUS"?"ONIBUS":"CARRETA"],gruposIA,1);
    if(cand[0]&&eixosSel){sugCls=cand[0].c;classeSel=cand[0].c;selTipo(Visao.tipoDaClasse(cand[0]),true)}else selTipo(r.tipo==="ONIBUS"?"ONIBUS":"CARRETA",true);
    atualizaClasseBox(false);
    $("iaMsg").innerHTML=`<div class="alerta am">${r.tipo==="ONIBUS"?"🚌 Ônibus":"🚛 Caminhão"} · <b>${r.eixos||"?"} eixos</b>${r.grupos.length>1?" (grupos "+r.grupos.join(" + ")+")":""} — <b>confira os eixos e a classe</b> abaixo.</div>`}
- }catch(x){$("iaMsg").innerHTML='<div class="alerta vm">Falha no reconhecimento: '+esc(x.message||x)+'</div>'}
- bt.classList.remove("busy")};
+ }catch(x){if(!parou())$("iaMsg").innerHTML='<div class="alerta vm">Falha no reconhecimento: '+esc(x.message||x)+'</div>'}
+ if(!parou())bt.classList.remove("busy")};
 function desenhaIA(cv,r){const c=$("iaCanvas"),k=Math.min(1,420/cv.width);c.width=cv.width*k;c.height=cv.height*k;const g=c.getContext("2d");g.drawImage(cv,0,0,c.width,c.height);
  if(r.caixa){g.strokeStyle="#0f4c81";g.lineWidth=3;g.strokeRect(r.caixa.x1*k,r.caixa.y1*k,(r.caixa.x2-r.caixa.x1)*k,(r.caixa.y2-r.caixa.y1)*k)}
  r.rodas.forEach((b,i)=>{const x=(b.x1+b.x2)/2*k,y=(b.y1+b.y2)/2*k,rad=Math.max(8,(b.y2-b.y1)/2*k);g.strokeStyle="#f3b61f";g.lineWidth=3;g.beginPath();g.arc(x,y,rad,0,7);g.stroke();
