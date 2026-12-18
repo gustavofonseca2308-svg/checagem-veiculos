@@ -115,26 +115,44 @@
     }
     return { texto: txt, conf: n ? conf / n : 0 };
   }
-  V.lerPlaca = async function (canvas) {
-    const W = canvas.width, H = canvas.height;
-    const cx = await yolo("rodas-placa.onnx", canvas, 0, 0, W, H, 601, [OI.plate], 0.15);
+  // leitura com limite de tempo: nunca deixa o agente esperando (opc.cancelado() interrompe)
+  V.lerPlaca = async function (canvas, opc = {}) {
+    const W = canvas.width, H = canvas.height, t0 = performance.now();
+    const orc = opc.orcamento || 6000, parar = () => (opc.cancelado && opc.cancelado()) || performance.now() - t0 > orc;
+    const folga = () => new Promise(r => setTimeout(r, 0));
     const tentativas = [];
-    for (const b of cx.slice(0, 3)) {
-      const mx = (b.x2 - b.x1) * 0.06, my = (b.y2 - b.y1) * 0.12;
-      const x = Math.max(0, b.x1 - mx), y = Math.max(0, b.y1 - my), w = Math.min(W - x, b.x2 - b.x1 + 2 * mx), h = Math.min(H - y, b.y2 - b.y1 + 2 * my);
-      const r = await ocr(canvas, x, y, w, h); r.caixa = { x, y, w, h }; tentativas.push(r);
-    }
     const ok = t => /^[A-Z]{3}\d[A-Z0-9]\d{2}$/.test(corrigeBR(t.texto)) && t.conf > 0.8;
-    if (!tentativas.some(ok)) { // detector não achou a placa: varre a foto com recortes no formato de placa
+    async function lerCaixas(cx) {
+      for (const b of cx.slice(0, 3)) {
+        const mx = (b.x2 - b.x1) * 0.06, my = (b.y2 - b.y1) * 0.12;
+        const x = Math.max(0, b.x1 - mx), y = Math.max(0, b.y1 - my), w = Math.min(W - x, b.x2 - b.x1 + 2 * mx), h = Math.min(H - y, b.y2 - b.y1 + 2 * my);
+        const r = await ocr(canvas, x, y, w, h); r.caixa = { x, y, w, h }; tentativas.push(r);
+      }
+    }
+    await lerCaixas(await yolo("rodas-placa.onnx", canvas, 0, 0, W, H, 601, [OI.plate], 0.15));
+    if (!tentativas.some(ok) && !parar()) { // placa pequena na foto: procura de novo no centro ampliado
+      await folga();
+      const cw = W * 0.6, ch = H * 0.6;
+      await lerCaixas(await yolo("rodas-placa.onnx", canvas, (W - cw) / 2, (H - ch) / 2, cw, ch, 601, [OI.plate], 0.15));
+    }
+    if (!tentativas.some(ok) && !parar()) { // ainda não achou: varre recortes no formato de placa, do centro para as bordas, até o limite de tempo
+      const rec = [];
       for (const f of [0.9, 0.7, 0.55, 0.42]) for (const asp of [3.1, 2.5]) {
         const w = Math.min(W * f, H * 0.95 * asp), h = w / asp;
         const sx = Math.max(1, Math.round((W - w) / (w * 0.35))), sy = Math.max(1, Math.round((H - h) / (h * 0.6)));
         for (let i = 0; i <= sx; i++) for (let j = 0; j <= sy; j++) {
-          const x = (W - w) * i / sx, y = (H - h) * j / sy, r = await ocr(canvas, x, y, w, h); r.caixa = { x, y, w, h }; tentativas.push(r);
+          const x = (W - w) * i / sx, y = (H - h) * j / sy;
+          rec.push({ x, y, w, h, d: Math.hypot(x + w / 2 - W / 2, y + h / 2 - H / 2) / Math.max(W, H) + (0.9 - f) * 0.15 });
         }
-        if (tentativas.some(t => ok(t) && t.conf > 0.97)) break;
+      }
+      rec.sort((a, b) => a.d - b.d);
+      for (let n = 0; n < rec.length && !parar(); n++) {
+        const c = rec[n], r = await ocr(canvas, c.x, c.y, c.w, c.h); r.caixa = { x: c.x, y: c.y, w: c.w, h: c.h }; tentativas.push(r);
+        if (ok(r) && r.conf > 0.97) break;
+        if (n % 4 === 3) await folga();
       }
     }
+    if (!tentativas.length) return { placa: "", texto: "", conf: 0, valida: false };
     tentativas.forEach(t => { t.placa = corrigeBR(t.texto); t.valida = /^[A-Z]{3}\d[A-Z0-9]\d{2}$/.test(t.placa); });
     tentativas.sort((a, b) => (b.valida - a.valida) || (b.conf - a.conf));
     return tentativas[0];
